@@ -23,7 +23,7 @@ pkg upgrade -y && pkg install -y python git
 ```
 
 ```sh
-git clone https://github.com/fnzkzn123456789/lotte-stage-notifier && cd lotte-stage-notifier && python -m notifier.phone
+git clone https://github.com/fnzkzn123456789/goguma-timer lotte-stage-notifier && cd lotte-stage-notifier && python -m notifier.phone
 ```
 
 ## 3. 질문에 답하기

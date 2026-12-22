@@ -1,4 +1,4 @@
-name: Lotte Stage Notifier
+name: Goguma Timer
 
 on:
   schedule:

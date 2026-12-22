@@ -24,7 +24,7 @@ from .core import LotteClient, ServiceError, Telegram, now_kst
 
 HOME = Path.home() / ".lotte-notifier"
 SOURCE = Path(__file__).resolve().parents[1]
-GITHUB_STATE = ("https://raw.githubusercontent.com/fnzkzn123456789/lotte-stage-notifier/"
+GITHUB_STATE = ("https://raw.githubusercontent.com/fnzkzn123456789/goguma-timer/"
                 "notifier-state/notifier-state.json")
 # 집 인터넷까지 막히지 않도록 GitHub 감시보다 훨씬 천천히 확인한다.
 LOOP = {"interval": 300, "sweep_count": 5, "notice_refresh": 1800, "cinema_refresh": 21600,
