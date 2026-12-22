@@ -397,8 +397,12 @@ def run_once(client, backend, telegram=None, *, dry_run=False, sweep_count=180, 
 
 def run_loop(client, backend, telegram, *, deadline, days=28, interval=60, sweep_count=15,
              notice_refresh=300, cinema_refresh=900, save_every=600, max_failures=10,
-             send_delay=1.1, clock=time.monotonic, sleep=time.sleep):
-    """deadline까지 interval초마다 확인을 되풀이한다. 일시적인 오류로는 멈추지 않는다."""
+             max_pause=300, report=None, send_delay=1.1, clock=time.monotonic, sleep=time.sleep):
+    """deadline까지 interval초마다 확인을 되풀이한다. 일시적인 오류로는 멈추지 않는다.
+
+    report(문제 설명 또는 "", session): 확인이 끝날 때마다 부른다. 이번 확인에서 시간표를
+    하나도 읽지 못했거나 중간에 실패했을 때만 문제 설명이 들어간다.
+    """
     session = Session(client, backend, telegram, days=days, deadline=deadline,
                       send_delay=send_delay, clock=clock, sleep=sleep)
     totals = {"cycles": 0, "error_cycles": 0, "errors": 0, "aborted": False}
@@ -408,6 +412,7 @@ def run_loop(client, backend, telegram, *, deadline, days=28, interval=60, sweep
             began, fatal, pause = clock(), False, 0
             session.errors, session.checked = [], set()
             alerts = session.counts["sent"] + session.counts["prep"]
+            schedules = session.counts["schedules"]
             try:
                 if cinemas_at is None or began - cinemas_at >= cinema_refresh:
                     session.load_cinemas()
@@ -425,7 +430,7 @@ def run_loop(client, backend, telegram, *, deadline, days=28, interval=60, sweep
                 # 목록 조회·전송·저장 실패는 이번 확인만 건너뛰고 다음 확인에서 다시 한다.
                 fatal = True
                 session.errors.append(str(exc))
-                pause = min(300, max(0, exc.retry_after - interval))
+                pause = min(max_pause, max(0, exc.retry_after - interval))
             totals["cycles"] += 1
             failures = failures + 1 if fatal else 0
             if session.errors:
@@ -435,6 +440,9 @@ def run_loop(client, backend, telegram, *, deadline, days=28, interval=60, sweep
             if session.counts["sent"] + session.counts["prep"] != alerts:
                 print(f"알림 전송 누적: 예매 가능 {session.counts['sent']}건 · 상영준비중 {session.counts['prep']}건",
                       flush=True)
+            if report:
+                broken = fatal or (session.errors and session.counts["schedules"] == schedules)
+                report(session.errors[-1] if broken else "", session)
             if failures >= max_failures:
                 # 계속 실패하면 끝낸다. 다음 예약 실행이 새로 시작한다.
                 totals["aborted"] = True

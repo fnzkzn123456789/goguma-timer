@@ -62,6 +62,9 @@ class JsonHttp:
                 data = json.loads(response.read(10_000_001).decode("utf-8-sig"))
         except urllib.error.HTTPError as exc:
             retry = 60
+            if exc.code == 403 and form:
+                # 사이트가 접속을 거부한 상태. 계속 두드리지 않고 한참 뒤에 다시 확인한다.
+                raise ServiceError("롯데시네마가 접속을 거부했습니다 (HTTP 403).", 1800) from None
             if exc.code == 429:
                 retry = 120
                 try:
