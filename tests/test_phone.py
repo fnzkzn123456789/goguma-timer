@@ -159,11 +159,27 @@ class SetupTests(PhoneCase):
         self.home.mkdir()
         bashrc = self.home / ".bashrc"
         bashrc.write_text("alias ll='ls -l'\n", encoding="utf-8")
-        phone.autostart(bashrc, self.answers("y"))
-        phone.autostart(bashrc, self.answers())
+        with patch.dict(os.environ, {"PREFIX": "/data/data/com.termux/files/usr"}):
+            phone.autostart(self.home)
+            phone.autostart(self.home)
         text = bashrc.read_text(encoding="utf-8")
         self.assertTrue(text.startswith("alias ll"))
         self.assertEqual(text.count("notifier.phone"), 1)
+        script = (self.home / ".termux" / "boot" / "lotte-notifier").read_bytes()
+        self.assertTrue(script.startswith(b"#!/data/data/com.termux/files/usr/bin/sh\n"))
+        self.assertEqual(script.count(b"python -m notifier.phone"), 1)
+        self.assertNotIn(b"\r", script)
+
+    def test_autostart_is_only_asked_in_termux(self):
+        with (patch.dict(os.environ, {"PREFIX": "/data/data/com.termux/files/usr"}),
+              patch("notifier.phone.autostart") as autostart):
+            phone.setup(self.home, self.answers(TOKEN, "", "", "n", "y"))
+        autostart.assert_called_once()
+
+    def test_autostart_option_outside_termux_changes_nothing(self):
+        with patch("notifier.phone.autostart") as autostart:
+            self.assertEqual(phone.main(["--autostart"]), 1)
+        autostart.assert_not_called()
 
     def test_damaged_config_is_reported(self):
         self.home.mkdir()
@@ -192,10 +208,16 @@ class WatchTests(PhoneCase):
         self.assertEqual(phone.watch(self.home, TOKEN, "77", loop, Mock()), 1)
         self.assertIn("감시가 멈췄습니다", self.bot.send.call_args.args[0])
 
-    def test_second_copy_steps_aside(self):
-        with patch("notifier.phone.lock", return_value=None), patch("notifier.phone.watch") as watch:
+    def test_second_copy_steps_aside_and_shows_last_status(self):
+        self.home.mkdir()
+        health = phone.Health(self.bot, status=self.home / "status.txt")
+        health("", Mock(counts={"events": 3, "sent": 1, "prep": 0}))
+        shown = io.StringIO()
+        with (patch("notifier.phone.lock", return_value=None), patch("notifier.phone.HOME", self.home),
+              patch("notifier.phone.watch") as watch, redirect_stdout(shown)):
             self.assertEqual(phone.main([]), 0)
         watch.assert_not_called()
+        self.assertIn("확인 완료 · 공지 3건 · 보낸 알림 1건", shown.getvalue())
 
 
 if __name__ == "__main__":

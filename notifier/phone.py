@@ -2,6 +2,7 @@
 
     python -m notifier.phone           감시 시작 (처음이면 설정부터 묻는다)
     python -m notifier.phone --setup   토큰·대화를 다시 설정
+    python -m notifier.phone --autostart   전원이 켜질 때 자동 시작만 설정 (Termux:Boot 앱 필요)
 
 토큰과 기록은 ~/.lotte-notifier 에만 저장하고 저장소 폴더에는 남기지 않는다.
 """
@@ -33,21 +34,30 @@ LOOP = {"interval": 300, "sweep_count": 5, "notice_refresh": 1800, "cinema_refre
 class Health:
     """확인 결과를 화면에 남기고, 문제가 이어지면 텔레그램으로 한 번만 알린다."""
 
-    def __init__(self, telegram, alert_after=600, clock=time.monotonic):
+    def __init__(self, telegram, alert_after=600, clock=time.monotonic, status=None):
         self.telegram, self.alert_after, self.clock = telegram, alert_after, clock
-        self.since, self.alerted = None, False
+        self.since, self.alerted, self.status = None, False, status
+
+    def note(self, text):
+        line = say(text)
+        if self.status:
+            try:
+                # 전원이 켜질 때 뒤에서 시작한 감시도 Termux를 열어 상태를 볼 수 있게 한다.
+                self.status.write_text(line + "\n", encoding="utf-8")
+            except OSError:
+                pass
 
     def __call__(self, trouble, session):
         if trouble:
             self.since = self.clock() if self.since is None else self.since
-            say(f"확인 실패: {trouble}")
+            self.note(f"확인 실패: {trouble}")
             if not self.alerted and self.clock() - self.since >= self.alert_after:
                 self.alerted = self.tell("⚠️ 무대인사 감시가 되지 않고 있습니다.\n\n"
                                          f"이유: {trouble}\n\n"
                                          "그동안 열리는 회차는 알림이 오지 않습니다. 계속 다시 시도하고, 돌아오면 알려드립니다.")
             return
-        say(f"확인 완료 · 공지 {session.counts['events']}건 · 보낸 알림 "
-            f"{session.counts['sent'] + session.counts['prep']}건")
+        self.note(f"확인 완료 · 공지 {session.counts['events']}건 · 보낸 알림 "
+                  f"{session.counts['sent'] + session.counts['prep']}건")
         self.since = None
         if self.alerted and self.tell("✅ 무대인사 감시가 다시 정상으로 돌아왔습니다."):
             self.alerted = False
@@ -63,7 +73,9 @@ class Health:
 
 
 def say(text):
-    print(f"[{now_kst():%m-%d %H:%M}] {text}", flush=True)
+    line = f"[{now_kst():%m-%d %H:%M}] {text}"
+    print(line, flush=True)
+    return line
 
 
 def yes(read, question):
@@ -143,8 +155,8 @@ def setup(home, read=input):
         data = fresh_state()
         if yes(read, "GitHub 감시가 막힌 동안 열린 회차도 지금 알려드릴까요? 여러 통이 올 수 있습니다"):
             data = github_state()
-    if "com.termux" in os.environ.get("PREFIX", ""):
-        autostart(Path.home() / ".bashrc", read)
+    if in_termux() and yes(read, "폰이 켜지거나 Termux를 열 때 감시가 자동으로 시작되게 할까요?"):
+        autostart(Path.home())
     # 마지막에 저장한다. 중간에 그만두면 다음 실행에서 처음부터 다시 묻는다.
     if data is not None:
         LocalState(state).save(data)
@@ -152,13 +164,24 @@ def setup(home, read=input):
     return token, chat
 
 
-def autostart(bashrc, read):
+def in_termux():
+    return "com.termux" in os.environ.get("PREFIX", "")
+
+
+def autostart(user_home):
+    """Termux를 열 때(.bashrc)와 전원이 켜질 때(Termux:Boot) 감시를 시작하게 한다."""
+    bashrc = user_home / ".bashrc"
     text = bashrc.read_text(encoding="utf-8") if bashrc.exists() else ""
-    if "notifier.phone" in text:
-        return
-    if yes(read, "Termux를 열 때마다 감시가 자동으로 시작되게 할까요?"):
-        with bashrc.open("a", encoding="utf-8") as f:
+    if "notifier.phone" not in text:
+        with bashrc.open("a", encoding="utf-8", newline="\n") as f:
             f.write(f"\n# 무대인사 알리미\n(cd '{SOURCE}' && python -m notifier.phone)\n")
+    # Termux:Boot 앱이 전원이 켜진 뒤 이 폴더의 파일을 실행한다. 앱이 없으면 아무 일도 하지 않는다.
+    boot = user_home / ".termux" / "boot" / "lotte-notifier"
+    boot.parent.mkdir(parents=True, exist_ok=True)
+    with boot.open("w", encoding="utf-8", newline="\n") as f:
+        f.write(f"#!{os.environ.get('PREFIX', '/usr')}/bin/sh\n# 무대인사 알리미\ntermux-wake-lock\n"
+                f"cd '{SOURCE}' && exec python -m notifier.phone > \"$HOME/.lotte-notifier/boot.log\" 2>&1\n")
+    boot.chmod(0o700)
 
 
 def lock(home):
@@ -185,7 +208,7 @@ def keep_awake():
 def watch(home, token, chat, loop=run_loop, sleep=time.sleep):
     """Ctrl+C로 멈출 때까지 감시한다. 예상하지 못한 오류가 나도 다시 시작한다."""
     telegram = Telegram(token, chat)
-    health = Health(telegram)
+    health = Health(telegram, status=home / "status.txt")
     while True:
         try:
             loop(BoundedLotteClient(math.inf), LocalState(home / "state.json"), telegram,
@@ -206,10 +229,20 @@ def watch(home, token, chat, loop=run_loop, sleep=time.sleep):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="롯데시네마 무대인사 알리미 (늘 켜 두는 기기용)")
     parser.add_argument("--setup", action="store_true", help="텔레그램 연결을 다시 설정")
+    parser.add_argument("--autostart", action="store_true", help="전원이 켜질 때 자동 시작을 설정")
     args = parser.parse_args(argv)
+    if args.autostart:
+        if not in_termux():
+            print("자동 시작 설정은 안드로이드 Termux에서만 됩니다.", file=sys.stderr)
+            return 1
+        autostart(Path.home())
+        print("자동 시작을 설정했습니다. Termux:Boot 앱을 설치하고 한 번 열어 주세요.")
+        return 0
     held = lock(HOME)
     if held is None:
-        print("무대인사 감시가 이미 돌고 있습니다. 이 창은 그냥 쓰셔도 됩니다.")
+        print("무대인사 감시가 이미 돌고 있습니다. 마지막 상태:")
+        status = HOME / "status.txt"
+        print(status.read_text(encoding="utf-8").strip() if status.exists() else "아직 첫 확인 중입니다.")
         return 0
     try:
         config = None if args.setup else load_config(HOME)
