@@ -65,7 +65,7 @@ jobs:
           LONG_RUN: ${{ (github.event_name == 'schedule' || inputs.handoff == 'true') && 'true' || 'false' }}
         run: |
           if [ "$LONG_RUN" = "true" ]; then
-            python -m notifier.cloud --mode check --github-state --days 28 --loop --interval 60 --sweep-count 15 --max-seconds 18000
+            python -m notifier.cloud --mode check --github-state --days 28 --loop --interval 300 --sweep-count 2 --max-seconds 18000
           else
             python -m notifier.cloud --mode "$RUN_MODE" --github-state --days 28 --sweep-count 180 --max-seconds 220
           fi

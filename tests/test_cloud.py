@@ -2,13 +2,15 @@ import base64
 import copy
 import io
 import json
+import os
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
-from notifier.cloud import (CloudState, DeadlineReached, GitHubState, RunGuard, Session,
-                            encoded_state, fresh_state, next_sweep, run_loop, run_once,
+from notifier.cloud import (GENTLE, CloudState, DeadlineReached, GitHubState, RunGuard, Session,
+                            encoded_state, fresh_state, main, next_sweep, run_loop, run_once,
                             validate_state)
 from notifier.core import ServiceError
 from test_core import AT, cinemas, prep_row, prep_show, sample, show
@@ -309,6 +311,26 @@ class LoopTests(unittest.TestCase):
                                           [{"EventID": 1}, {"EventID": 2}]]
         self.loop(180)
         self.assertEqual([c.args[0] for c in self.client.event_rows.call_args_list], ["1", "1", "2"])
+
+    def test_refused_run_knocks_every_30_minutes_and_gives_up_in_5_hours(self):
+        self.client.cinemas.side_effect = ServiceError("롯데시네마가 접속을 거부했습니다 (HTTP 403).", 1800)
+        result = self.loop(18000, **GENTLE)
+        self.assertEqual((result["cycles"], result["aborted"]), (10, True))
+        self.assertEqual(self.client.cinemas.call_count, 10)
+        self.assertEqual(set(self.clock.sleeps), {1800})
+        self.client.schedule.assert_not_called()
+
+    def test_github_run_uses_the_gentle_pace(self):
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/notify.yml").read_text(encoding="utf-8")
+        command = next(line for line in text.splitlines() if "--loop" in line)
+        argv = command.split("notifier.cloud", 1)[1].split()
+        argv.remove("--github-state")
+        done = {"cycles": 1, "schedules": 1, "sent": 0, "prep": 0, "error_cycles": 0, "aborted": False}
+        env = {"TELEGRAM_BOT_TOKEN": "123456:" + "x" * 30, "TELEGRAM_CHAT_ID": "77", "GITHUB_STEP_SUMMARY": ""}
+        with (patch.dict(os.environ, env), patch("notifier.cloud.Telegram"),
+              patch("notifier.cloud.run_loop", return_value=done) as loop):
+            self.assertEqual(main(argv), 0)
+        self.assertEqual({key: loop.call_args.kwargs[key] for key in GENTLE}, GENTLE)
 
     def test_fully_notified_day_is_fetched_less_often_when_saving_data(self):
         self.backend.data["initialized"] = True

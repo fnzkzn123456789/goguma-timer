@@ -19,16 +19,15 @@ import time
 import urllib.request
 from pathlib import Path
 
-from .cloud import BoundedLotteClient, LocalState, fresh_state, run_loop, validate_state
+from .cloud import GENTLE, BoundedLotteClient, LocalState, fresh_state, run_loop, validate_state
 from .core import LotteClient, ServiceError, Telegram, now_kst
 
 HOME = Path.home() / ".lotte-notifier"
 SOURCE = Path(__file__).resolve().parents[1]
 GITHUB_STATE = ("https://raw.githubusercontent.com/fnzkzn123456789/goguma-timer/"
                 "notifier-state/notifier-state.json")
-# 폰의 접속까지 막히지 않고 휴대폰 데이터로도 쓸 수 있도록 GitHub 감시보다 훨씬 적게 조회한다.
-LOOP = {"interval": 300, "sweep_count": 2, "notice_refresh": 1800, "cinema_refresh": 21600,
-        "settled_refresh": 3600, "max_pause": 1800, "max_failures": math.inf}
+# 폰은 다시 시작시켜 줄 예약 실행이 없으므로 실패가 이어져도 끝내지 않는다.
+LOOP = {**GENTLE, "max_failures": math.inf}
 
 
 class Health:

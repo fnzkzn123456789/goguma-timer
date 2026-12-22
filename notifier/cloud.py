@@ -20,6 +20,10 @@ from .core import (LotteClient, ServiceError, Telegram, is_stage, message_for, n
 
 
 WORKFLOW = "notify.yml"
+# 사이트에 부담을 주지 않는 반복 감시 간격. GitHub 감시와 폰 감시가 함께 쓴다.
+# 1분마다 하루 3만 번쯤 조회하던 GitHub 감시가 2026-12-16에 접속을 거부당한 뒤 줄였다.
+GENTLE = {"interval": 300, "sweep_count": 2, "notice_refresh": 1800, "cinema_refresh": 21600,
+          "settled_refresh": 3600, "max_pause": 1800}
 
 
 def fresh_state():
@@ -524,7 +528,7 @@ def main(argv=None):
     parser.add_argument("--max-seconds", type=int, default=220)
     parser.add_argument("--loop", action="store_true",
                         help="max-seconds 동안 interval초마다 반복 확인 (sweep-count는 한 번 확인당 개수)")
-    parser.add_argument("--interval", type=int, default=60)
+    parser.add_argument("--interval", type=int, default=GENTLE["interval"])
     args = parser.parse_args(argv)
     longest = 21000 if args.loop else 480
     if (not 0 <= args.sweep_count <= 500 or not 1 <= args.days <= 42
@@ -559,8 +563,8 @@ def main(argv=None):
                 return 0
         deadline = time.monotonic() + args.max_seconds
         if args.loop:
-            result = run_loop(BoundedLotteClient(deadline), backend, telegram, deadline=deadline,
-                              days=args.days, interval=args.interval, sweep_count=args.sweep_count)
+            result = run_loop(BoundedLotteClient(deadline), backend, telegram, deadline=deadline, days=args.days,
+                              **{**GENTLE, "interval": args.interval, "sweep_count": args.sweep_count})
             write_summary(f"반복 감시 {result['cycles']}회 확인 · 시간표 조회 누적 {result['schedules']}건 · 예매 가능 알림 {result['sent']}건 · 상영준비중 알림 {result['prep']}건 · 오류가 있던 확인 {result['error_cycles']}회\n\n"
                           f"약 {args.interval}초마다 공지된 회차와 상영준비중 회차를 확인하고, 그 사이에 28일 시간표를 나누어 순회합니다.")
             if result["aborted"]:
