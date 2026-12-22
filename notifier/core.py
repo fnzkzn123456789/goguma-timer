@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import ctypes
+import gzip
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -11,6 +13,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -57,9 +60,14 @@ class JsonHttp:
             "User-Agent": "Mozilla/5.0 LotteStageNotifier/1.0",
             "Referer": BASE + "/NLCHS/Ticketing" if form else "https://telegram.org/",
         })
+        if form:
+            # 시간표는 압축하면 약 1/11로 줄어든다(2026-12-22 실측). 휴대폰 데이터로도 감시할 수 있게 한다.
+            request.add_header("Accept-Encoding", "gzip")
         try:
             with self.opener.open(request, timeout=20) as response:
-                data = json.loads(response.read(10_000_001).decode("utf-8-sig"))
+                packed = (response.headers.get("Content-Encoding") or "").lower() == "gzip"
+                stream = gzip.GzipFile(fileobj=response) if packed else response
+                data = json.loads(stream.read(10_000_001).decode("utf-8-sig"))
         except urllib.error.HTTPError as exc:
             retry = 60
             if exc.code == 403 and form:
@@ -73,7 +81,8 @@ class JsonHttp:
                 except (ValueError, TypeError):
                     pass
             raise ServiceError(f"서버 응답 오류 (HTTP {exc.code}). 잠시 후 다시 확인합니다.", retry) from None
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except (urllib.error.URLError, TimeoutError, OSError, EOFError, zlib.error, http.client.HTTPException):
+            # 받는 도중 끊긴 응답(EOFError, zlib.error, HTTPException)도 연결 문제로 본다.
             raise ServiceError("인터넷 연결 또는 서버 응답을 확인할 수 없습니다.") from None
         except (ValueError, UnicodeError):
             raise ServiceError("서버가 올바른 JSON 응답을 보내지 않았습니다.") from None

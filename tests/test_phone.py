@@ -1,3 +1,4 @@
+import gzip
 import io
 import json
 import math
@@ -46,6 +47,34 @@ class RefusedAccessTests(unittest.TestCase):
     def test_other_errors_and_telegram_keep_short_retry(self):
         self.assertEqual(self.post(500, True).retry_after, 60)
         self.assertEqual(self.post(403, False).retry_after, 60)
+
+
+class CompressedResponseTests(unittest.TestCase):
+    def post(self, body, encoding, form=True):
+        http = JsonHttp()
+        response = MagicMock()
+        response.__enter__.return_value = opened = io.BytesIO(body)
+        opened.headers = {"Content-Encoding": encoding} if encoding else {}
+        http.opener = Mock(open=Mock(return_value=response))
+        try:
+            return http.post("https://example.test", {}, form=form)
+        finally:
+            self.request = http.opener.open.call_args.args[0]
+
+    def test_site_answers_are_requested_and_read_compressed(self):
+        body = json.dumps({"영화": "값"}).encode()
+        self.assertEqual(self.post(gzip.compress(body), "gzip"), {"영화": "값"})
+        self.assertEqual(self.request.get_header("Accept-encoding"), "gzip")
+        self.assertEqual(self.post(body, None), {"영화": "값"})
+
+    def test_telegram_requests_stay_plain(self):
+        self.assertEqual(self.post(b'{"ok": true}', None, form=False), {"ok": True})
+        self.assertIsNone(self.request.get_header("Accept-encoding"))
+
+    def test_answer_cut_off_midway_is_a_connection_error(self):
+        body = gzip.compress(json.dumps({"rows": list(range(2000))}).encode())
+        with self.assertRaisesRegex(ServiceError, "인터넷 연결"):
+            self.post(body[:len(body) // 2], "gzip")
 
 
 class PhoneLoopTests(PhoneCase):

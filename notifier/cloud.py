@@ -194,6 +194,11 @@ class CloudState:
         for show in shows:
             self.data["shows"][hashlib.sha256(show.key.encode()).hexdigest()]["status"] = "prep"
 
+    def notified(self, shows):
+        """모든 회차가 더 알릴 것이 없는 상태인지(알림을 보냈거나 처음부터 열려 있던 회차)."""
+        return all(self.data["shows"].get(hashlib.sha256(show.key.encode()).hexdigest(), {}).get("status")
+                   in ("sent", "baseline") for show in shows)
+
     def track(self, scope, shows):
         """상영준비중 회차가 남아 있는 지점·날짜만 매 주기 재확인 목록에 둔다."""
         if any(show.preparing for show in shows):
@@ -259,6 +264,8 @@ class Session:
                        "prep": 0, "deferred": False}
         # 공지 상세는 공지 목록이 그대로인 동안 잠시 재사용한다(반복 실행의 요청 수를 줄임).
         self.notice, self.notice_ids, self.notice_at = set(), None, None
+        # 무대인사 회차를 모두 알린 지점·날짜와 확인한 시각. 데이터를 아낄 때 덜 자주 다시 받는다.
+        self.settled = {}
 
     def checkpoint(self):
         if not self.dry_run:
@@ -291,6 +298,8 @@ class Session:
         pending = self.state.observe(scope, shows, new_scope)
         self.state.track(scope, shows)
         self.checked.add((cid, day))
+        # 전송이 실패하면 다음 확인에서 바로 다시 보도록, 끝까지 성공했을 때만 아래에서 다시 적는다.
+        self.settled.pop((cid, day), None)
         self.counts["schedules"] += 1
         self.counts["stage_shows"] += len(shows)
         if self.dry_run:
@@ -318,6 +327,9 @@ class Session:
             self.counts["prep"] += 1
             if self.send_delay:
                 self.sleep(self.send_delay)
+        # 이미 시작한 회차만 남은 날(shows는 비고 무대인사 줄은 있음)도 더 기다릴 것이 없다.
+        if self.state.notified(shows) and (shows or any(is_stage(row) for row in rows)):
+            self.settled[(cid, day)] = self.clock()
 
     def notice_targets(self, max_age=0):
         """이벤트 공지에 올라온 수도권 무대인사의 (지점, 날짜)."""
@@ -328,6 +340,9 @@ class Session:
         if (self.notice_at is not None and ids == self.notice_ids
                 and self.clock() - self.notice_at < max_age):
             return {(cid, day) for cid, day in self.notice if day >= today}
+        if ids != self.notice_ids:
+            # 공지가 새로 올라오면 이미 다 알린 지점·날짜에도 회차가 늘 수 있다.
+            self.settled.clear()
         targets, complete = set(), True
         for event_id in ids:
             try:
@@ -348,13 +363,18 @@ class Session:
         self.notice_at = self.clock() if complete else None
         return targets
 
-    def check_targets(self, max_age=0):
-        """공지에 있는 회차와 상영준비중으로 지켜보는 회차의 시간표를 확인한다."""
+    def check_targets(self, max_age=0, settled_refresh=0):
+        """공지에 있는 회차와 상영준비중으로 지켜보는 회차의 시간표를 확인한다.
+
+        모두 알린 지점·날짜는 settled_refresh초에 한 번만 다시 받는다(0이면 매번)."""
         targets = self.notice_targets(max_age)
         today = now_kst().date().isoformat()
         watch = {(cid, day) for cid, day in self.state.watched()
                  if cid in self.cinemas and day >= today}
         for cid, day in sorted(targets | watch, key=lambda x: (x[1], x[0])):
+            settled_at = self.settled.get((cid, day))
+            if settled_at is not None and self.clock() - settled_at < settled_refresh:
+                continue
             self.check(cid, day, self.state.data["initialized"])
         if not self.errors:
             self.state.data["initialized"] = True
@@ -397,7 +417,7 @@ def run_once(client, backend, telegram=None, *, dry_run=False, sweep_count=180, 
 
 def run_loop(client, backend, telegram, *, deadline, days=28, interval=60, sweep_count=15,
              notice_refresh=300, cinema_refresh=900, save_every=600, max_failures=10,
-             max_pause=300, report=None, send_delay=1.1, clock=time.monotonic, sleep=time.sleep):
+             settled_refresh=0, max_pause=300, report=None, send_delay=1.1, clock=time.monotonic, sleep=time.sleep):
     """deadline까지 interval초마다 확인을 되풀이한다. 일시적인 오류로는 멈추지 않는다.
 
     report(문제 설명 또는 "", session): 확인이 끝날 때마다 부른다. 이번 확인에서 시간표를
@@ -417,7 +437,7 @@ def run_loop(client, backend, telegram, *, deadline, days=28, interval=60, sweep
                 if cinemas_at is None or began - cinemas_at >= cinema_refresh:
                     session.load_cinemas()
                     cinemas_at = began
-                session.check_targets(notice_refresh)
+                session.check_targets(notice_refresh, settled_refresh)
                 session.sweep(sweep_count, until=began + interval, minimum=min(3, sweep_count))
                 # 순회 위치 같은 진행 기록은 가끔만 저장한다(알림 전후 저장은 check가 따로 한다).
                 if clock() - saved_at >= save_every:

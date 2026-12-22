@@ -310,6 +310,32 @@ class LoopTests(unittest.TestCase):
         self.loop(180)
         self.assertEqual([c.args[0] for c in self.client.event_rows.call_args_list], ["1", "1", "2"])
 
+    def test_fully_notified_day_is_fetched_less_often_when_saving_data(self):
+        self.backend.data["initialized"] = True
+        self.client.schedule.side_effect = [[prep_row()], [prep_row()], [sample()], [sample()]]
+        result = self.loop(600, settled_refresh=300)
+        # 열리기 전에는 매번 확인하고(0·60·120초), 알린 뒤에는 300초 뒤(420초)에 한 번만 다시 받는다.
+        self.assertEqual((result["prep"], result["sent"], result["cycles"]), (1, 1, 10))
+        self.assertEqual(self.client.schedule.call_count, 4)
+
+    def test_waiting_show_beside_notified_one_keeps_every_cycle_checks(self):
+        self.backend.data["initialized"] = True
+        self.client.schedule.return_value = [sample(), prep_row(PlaySequence=99, StartTime="23:00")]
+        self.loop(300, settled_refresh=3600)
+        self.assertEqual(self.client.schedule.call_count, 5)
+
+    def test_new_notice_rechecks_notified_days(self):
+        one, two = [{"EventID": 1}], [{"EventID": 1}, {"EventID": 2}]
+        self.client.events.side_effect = [one, one, two, two]
+        self.loop(240, settled_refresh=3600)
+        self.assertEqual(self.client.schedule.call_count, 2)
+
+    def test_failed_alert_is_retried_next_cycle_when_saving_data(self):
+        self.backend.data["initialized"] = True
+        self.telegram.send.side_effect = [ServiceError("offline"), None]
+        result = self.loop(180, settled_refresh=3600)
+        self.assertEqual((result["sent"], self.telegram.send.call_count), (1, 2))
+
     def test_preparing_show_found_by_sweep_is_watched_every_cycle(self):
         # 공지에 없는 회차: 순회로 찾은 뒤에는 매 주기 확인해 열리자마자 알린다.
         self.client.event_rows.return_value = []
