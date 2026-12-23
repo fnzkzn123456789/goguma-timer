@@ -92,7 +92,7 @@ class PhoneLoopTests(PhoneCase):
         self.telegram, self.clock, self.backend = Mock(), FakeClock(), MemoryState()
 
     def loop(self, seconds):
-        health = phone.Health(self.telegram, clock=self.clock)
+        health = phone.PhoneHealth(self.telegram, clock=self.clock)
         options = {**phone.LOOP, "sweep_count": 0}
         return run_loop(self.client, self.backend, self.telegram, deadline=seconds, report=health,
                         send_delay=0, clock=self.clock, sleep=self.clock.sleep, **options)
@@ -165,12 +165,13 @@ class SetupTests(PhoneCase):
         self.assertEqual(phone.connect(self.answers(TOKEN, "", "9", "", "2")), (TOKEN, "-5"))
 
     def test_missed_openings_use_github_record(self):
-        saved = {**fresh_state(), "initialized": True}
+        saved = {**fresh_state(), "initialized": True, "alerted": True}
         response = MagicMock()
         response.__enter__.return_value.read.return_value = json.dumps(saved).encode()
         with patch("notifier.phone.urllib.request.urlopen", return_value=response):
             phone.setup(self.home, self.answers(TOKEN, "", "", "네"))
-        self.assertTrue(LocalState(self.home / "state.json").load()["initialized"])
+        state = LocalState(self.home / "state.json").load()
+        self.assertEqual((state["initialized"], state["alerted"]), (True, False))
 
     def test_second_setup_keeps_history(self):
         LocalState(self.home / "state.json").save({**fresh_state(), "initialized": True})
@@ -239,8 +240,8 @@ class WatchTests(PhoneCase):
 
     def test_second_copy_steps_aside_and_shows_last_status(self):
         self.home.mkdir()
-        health = phone.Health(self.bot, status=self.home / "status.txt")
-        health("", Mock(counts={"events": 3, "sent": 1, "prep": 0}))
+        health = phone.PhoneHealth(self.bot, status=self.home / "status.txt")
+        health("", Mock(counts={"events": 3, "sent": 1, "prep": 0}, state=Mock(data=fresh_state())))
         shown = io.StringIO()
         with (patch("notifier.phone.lock", return_value=None), patch("notifier.phone.HOME", self.home),
               patch("notifier.phone.watch") as watch, redirect_stdout(shown)):

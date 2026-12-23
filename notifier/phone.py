@@ -19,7 +19,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from .cloud import GENTLE, BoundedLotteClient, LocalState, fresh_state, run_loop, validate_state
+from .cloud import GENTLE, BoundedLotteClient, Health, LocalState, fresh_state, run_loop, validate_state
 from .core import LotteClient, ServiceError, Telegram, now_kst
 
 HOME = Path.home() / ".lotte-notifier"
@@ -30,12 +30,15 @@ GITHUB_STATE = ("https://raw.githubusercontent.com/fnzkzn123456789/goguma-timer/
 LOOP = {**GENTLE, "max_failures": math.inf}
 
 
-class Health:
-    """확인 결과를 화면에 남기고, 문제가 이어지면 텔레그램으로 한 번만 알린다."""
+class PhoneHealth(Health):
+    """막힘 알림에 더해, 확인할 때마다 결과를 화면과 상태 파일에 남긴다."""
 
-    def __init__(self, telegram, alert_after=600, clock=time.monotonic, status=None):
-        self.telegram, self.alert_after, self.clock = telegram, alert_after, clock
-        self.since, self.alerted, self.status = None, False, status
+    def __init__(self, telegram, clock=time.monotonic, status=None):
+        super().__init__(telegram, "폰", clock=clock)
+        self.status = status
+
+    def log(self, text):
+        say(text)
 
     def note(self, text):
         line = say(text)
@@ -47,28 +50,10 @@ class Health:
                 pass
 
     def __call__(self, trouble, session):
-        if trouble:
-            self.since = self.clock() if self.since is None else self.since
-            self.note(f"확인 실패: {trouble}")
-            if not self.alerted and self.clock() - self.since >= self.alert_after:
-                self.alerted = self.tell("⚠️ 무대인사 감시가 되지 않고 있습니다.\n\n"
-                                         f"이유: {trouble}\n\n"
-                                         "그동안 열리는 회차는 알림이 오지 않습니다. 계속 다시 시도하고, 돌아오면 알려드립니다.")
-            return
-        self.note(f"확인 완료 · 공지 {session.counts['events']}건 · 보낸 알림 "
+        self.note(f"확인 실패: {trouble}" if trouble else
+                  f"확인 완료 · 공지 {session.counts['events']}건 · 보낸 알림 "
                   f"{session.counts['sent'] + session.counts['prep']}건")
-        self.since = None
-        if self.alerted and self.tell("✅ 무대인사 감시가 다시 정상으로 돌아왔습니다."):
-            self.alerted = False
-
-    def tell(self, text):
-        try:
-            self.telegram.send(text)
-            return True
-        except ServiceError as exc:
-            # 인터넷이 끊긴 동안에는 보낼 수 없다. 다음 확인에서 다시 보낸다.
-            say(f"상태 알림을 보내지 못했습니다: {exc}")
-            return False
+        super().__call__(trouble, session)
 
 
 def say(text):
@@ -140,7 +125,8 @@ def github_state():
     """GitHub 감시가 남긴 공개 기록. 막힌 뒤 열린 회차를 가려내는 데 쓴다."""
     try:
         with urllib.request.urlopen(GITHUB_STATE, timeout=20) as response:
-            return validate_state(json.loads(response.read(2_000_001)))
+            # GitHub가 막혔다고 알린 표시는 GitHub의 것이라 가져오지 않는다.
+            return {**validate_state(json.loads(response.read(2_000_001))), "alerted": False}
     except (OSError, ValueError):
         raise ServiceError("GitHub 감시 기록을 가져오지 못했습니다.") from None
 
@@ -207,7 +193,7 @@ def keep_awake():
 def watch(home, token, chat, loop=run_loop, sleep=time.sleep):
     """Ctrl+C로 멈출 때까지 감시한다. 예상하지 못한 오류가 나도 다시 시작한다."""
     telegram = Telegram(token, chat)
-    health = Health(telegram, status=home / "status.txt")
+    health = PhoneHealth(telegram, status=home / "status.txt")
     while True:
         try:
             loop(BoundedLotteClient(math.inf), LocalState(home / "state.json"), telegram,

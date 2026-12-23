@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
-from notifier.cloud import (GENTLE, CloudState, DeadlineReached, GitHubState, RunGuard, Session,
+from notifier.cloud import (GENTLE, CloudState, DeadlineReached, GitHubState, Health, RunGuard, Session,
                             encoded_state, fresh_state, main, next_sweep, run_loop, run_once,
                             validate_state)
 from notifier.core import ServiceError
@@ -102,9 +102,13 @@ class PublicStateTests(unittest.TestCase):
 
     def test_state_saved_by_older_version_is_upgraded(self):
         old = fresh_state()
-        del old["watch"]
-        self.assertEqual(validate_state(old)["watch"], {})
+        del old["watch"], old["alerted"]
+        self.assertEqual(validate_state(old), fresh_state())
         self.assertEqual(CloudState(old).watched(), [])
+
+    def test_alerted_mark_accepts_only_true_or_false(self):
+        with self.assertRaises(ServiceError):
+            encoded_state({**fresh_state(), "alerted": "롯데시네마가 접속을 거부했습니다."})
 
     def test_watch_rejects_bad_entries(self):
         for bad in ({"1016:bad": True}, {"1016:2026-10-31": "token"}, {"abc:2026-10-31": True}):
@@ -320,6 +324,38 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(set(self.clock.sleeps), {1800})
         self.client.schedule.assert_not_called()
 
+    def run_of_five_hours(self):
+        # 실행이 바뀌면 Health도 새로 만들어진다. 이어지는 것은 저장된 감시 기록뿐이다.
+        return self.loop(self.clock.now + 18000, report=Health(self.telegram, "GitHub", "폰을 켜 주세요.",
+                                                               clock=self.clock), **GENTLE)
+
+    def test_refusal_is_told_once_across_runs_and_recovery_once(self):
+        self.client.cinemas.side_effect = ServiceError("롯데시네마가 접속을 거부했습니다 (HTTP 403).", 1800)
+        self.assertTrue(self.run_of_five_hours()["aborted"])
+        self.assertEqual(len(self.texts()), 1)
+        for part in ("⚠️ GitHub", "접속을 거부", "폰을 켜 주세요."):
+            self.assertIn(part, self.texts()[0])
+        self.assertTrue(self.backend.data["alerted"])
+        self.run_of_five_hours()
+        self.assertEqual(len(self.texts()), 1)
+        self.client.cinemas.side_effect = None
+        self.run_of_five_hours()
+        self.run_of_five_hours()
+        self.assertEqual(len(self.texts()), 2)
+        self.assertIn("✅ GitHub", self.texts()[1])
+        self.assertFalse(self.backend.data["alerted"])
+        # 다시 막히면 새 문제이므로 다시 알린다.
+        self.client.events.side_effect = ServiceError("롯데시네마가 접속을 거부했습니다 (HTTP 403).", 1800)
+        self.run_of_five_hours()
+        self.assertEqual(len(self.texts()), 3)
+
+    def test_refusal_alert_survives_a_failed_save(self):
+        self.client.cinemas.side_effect = ServiceError("롯데시네마가 접속을 거부했습니다 (HTTP 403).", 1800)
+        self.backend.save = Mock(side_effect=[ServiceError("save failed"), None])
+        result = self.loop(5400, report=Health(self.telegram, "GitHub", clock=self.clock), **GENTLE)
+        self.assertEqual((result["cycles"], len(self.texts())), (3, 1))
+        self.assertTrue(self.backend.save.call_args.args[0]["alerted"])
+
     def test_github_run_uses_the_gentle_pace(self):
         text = (Path(__file__).resolve().parents[1] / ".github/workflows/notify.yml").read_text(encoding="utf-8")
         command = next(line for line in text.splitlines() if "--loop" in line)
@@ -331,6 +367,7 @@ class LoopTests(unittest.TestCase):
               patch("notifier.cloud.run_loop", return_value=done) as loop):
             self.assertEqual(main(argv), 0)
         self.assertEqual({key: loop.call_args.kwargs[key] for key in GENTLE}, GENTLE)
+        self.assertIsInstance(loop.call_args.kwargs["report"], Health)
 
     def test_fully_notified_day_is_fetched_less_often_when_saving_data(self):
         self.backend.data["initialized"] = True

@@ -28,8 +28,9 @@ GENTLE = {"interval": 300, "sweep_count": 2, "notice_refresh": 1800, "cinema_ref
 
 def fresh_state():
     # watch: 상영준비중 회차가 있어 매 주기 다시 확인할 지점·날짜.
+    # alerted: 감시가 안 된다고 이미 알린 상태인지(Health).
     return {"version": 1, "initialized": False, "scopes": {}, "shows": {}, "watch": {},
-            "cursor": {"anchor": "", "index": 0}, "last_success": ""}
+            "cursor": {"anchor": "", "index": 0}, "last_success": "", "alerted": False}
 
 
 def valid_day(value):
@@ -43,10 +44,12 @@ def validate_state(data):
     # 공개 브랜치에는 아래의 고정된 항목만 허용한다. 토큰/대화 ID/사용자 설정은 저장하지 않는다.
     try:
         assert isinstance(data, dict)
-        # 'watch'는 나중에 추가한 항목이라 이전 기록에는 없다. 빈 값으로 채워 이어 쓴다.
+        # 나중에 추가한 항목이라 이전 기록에는 없다. 빈 값으로 채워 이어 쓴다.
         data.setdefault("watch", {})
+        data.setdefault("alerted", False)
         assert set(data) == set(fresh_state())
         assert data["version"] == 1 and isinstance(data["initialized"], bool)
+        assert isinstance(data["alerted"], bool)
         for name, limit in (("scopes", 20000), ("watch", 2000)):
             assert isinstance(data[name], dict) and len(data[name]) < limit
             for key, value in data[name].items():
@@ -482,6 +485,51 @@ def run_loop(client, backend, telegram, *, deadline, days=28, interval=60, sweep
     return result
 
 
+class Health:
+    """감시가 계속 안 되면 텔레그램으로 한 번만 알리고, 돌아오면 다시 한 번 알린다(run_loop의 report).
+
+    알렸는지는 감시 기록에 남긴다. 막힌 동안 실행이 새로 시작되어도 같은 문제를 되풀이해 알리지 않는다.
+    """
+
+    def __init__(self, telegram, name, advice="", alert_after=600, clock=time.monotonic):
+        self.telegram, self.name, self.advice = telegram, name, advice
+        self.alert_after, self.clock, self.since = alert_after, clock, None
+
+    def __call__(self, trouble, session):
+        alerted = session.state.data["alerted"]
+        if not trouble:
+            self.since = None
+            if alerted and self.tell(f"✅ {self.name} 무대인사 감시가 다시 정상으로 돌아왔습니다."):
+                self.remember(session, False)
+            return
+        self.since = self.clock() if self.since is None else self.since
+        if not alerted and self.clock() - self.since >= self.alert_after and self.tell(
+                f"⚠️ {self.name} 무대인사 감시가 되지 않고 있습니다.\n\n이유: {trouble}\n\n"
+                "그동안 열리는 회차는 여기서 알림이 오지 않습니다. 계속 다시 시도하고, 돌아오면 알려드립니다."
+                + (f"\n\n{self.advice}" if self.advice else "")):
+            self.remember(session, True)
+
+    def remember(self, session, alerted):
+        session.state.data["alerted"] = alerted
+        try:
+            session.checkpoint()
+        except ServiceError as exc:
+            # 저장하지 못해도 감시는 이어 간다. 실행이 끝날 때 한 번 더 저장한다.
+            self.log(f"상태 알림 기록을 저장하지 못했습니다: {exc}")
+
+    def tell(self, text):
+        try:
+            self.telegram.send(text)
+            return True
+        except ServiceError as exc:
+            # 인터넷이 끊긴 동안에는 보낼 수 없다. 다음 확인에서 다시 보낸다.
+            self.log(f"상태 알림을 보내지 못했습니다: {exc}")
+            return False
+
+    def log(self, text):
+        print(text, file=sys.stderr, flush=True)
+
+
 class RunGuard:
     """같은 워크플로의 실행이 겹치지 않게 한다. 먼저 만들어진 실행이 우선한다."""
 
@@ -563,8 +611,9 @@ def main(argv=None):
                 return 0
         deadline = time.monotonic() + args.max_seconds
         if args.loop:
+            health = Health(telegram, "GitHub", "꺼 둔 감시용 폰이 있다면 켜 주세요. 폰이 대신 감시합니다.")
             result = run_loop(BoundedLotteClient(deadline), backend, telegram, deadline=deadline, days=args.days,
-                              **{**GENTLE, "interval": args.interval, "sweep_count": args.sweep_count})
+                              report=health, **{**GENTLE, "interval": args.interval, "sweep_count": args.sweep_count})
             write_summary(f"반복 감시 {result['cycles']}회 확인 · 시간표 조회 누적 {result['schedules']}건 · 예매 가능 알림 {result['sent']}건 · 상영준비중 알림 {result['prep']}건 · 오류가 있던 확인 {result['error_cycles']}회\n\n"
                           f"약 {args.interval}초마다 공지된 회차와 상영준비중 회차를 확인하고, 그 사이에 28일 시간표를 나누어 순회합니다.")
             if result["aborted"]:
