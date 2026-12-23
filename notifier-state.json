@@ -1457,6 +1457,10 @@
     "9132:2027-01-12": true
   },
   "shows": {
+    "0073a43a44866b41fe7b1a56ebe07632ade0f30921bf074cb08c98432adf2bfa": {
+      "day": "2027-01-03",
+      "status": "seen"
+    },
     "00e11f887b988ec8e963e03e23cafaae803bd44d1e6c871066137bacff8388f6": {
       "day": "2027-01-01",
       "status": "sent"
@@ -1480,6 +1484,10 @@
     "0f7a0768f9a11f3730b1ef247943f999774856e9cfcddce98dd4cd3d80ab12d2": {
       "day": "2027-01-02",
       "status": "sent"
+    },
+    "11e53f8e9c3bd8dcb062485bca75cb2f0680d0472c73da751b3c8b444bb5f0f2": {
+      "day": "2027-01-03",
+      "status": "seen"
     },
     "120bac8ce3634d4b8f98016ff4ebc25698c8914125fb0de96b54c8a2cc81080d": {
       "day": "2026-12-30",
@@ -1556,6 +1564,10 @@
     "7873dbdcfc528603a5eb799d87b1f294ac092cd9de5509b7112b5c621f74d1a2": {
       "day": "2027-01-02",
       "status": "sent"
+    },
+    "7f4b13ef47e13cdd450a9d41c76dee4f1f1dd248f81aa95297aba56198ccc0dc": {
+      "day": "2027-01-03",
+      "status": "seen"
     },
     "83fcf7c35dc9b3d05c03d590d545e3efe983364677cfabe349d76c2013f83449": {
       "day": "2026-12-27",
