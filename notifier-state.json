@@ -147,6 +147,7 @@
     "1007:2027-01-10": true,
     "1007:2027-01-11": true,
     "1007:2027-01-12": true,
+    "1007:2027-01-17": true,
     "1008:2026-12-21": true,
     "1008:2026-12-22": true,
     "1008:2026-12-23": true,
@@ -1618,6 +1619,10 @@
       "day": "2027-01-16",
       "status": "sent"
     },
+    "704ee026a87fa7e0fe9bfb9e3519ef601b7593bca204b10ea4f320e3b8dd2c5d": {
+      "day": "2027-01-17",
+      "status": "seen"
+    },
     "70574d004ecd2b5fc8c8db77c59836a748caf4fa422b54cb4a3a5b0596111d55": {
       "day": "2027-01-01",
       "status": "sent"
@@ -1690,6 +1695,10 @@
       "day": "2027-01-13",
       "status": "sent"
     },
+    "ab6b721ed2eccc761516945fdf09328b1a73ea307571714c098f60adf457fbfb": {
+      "day": "2027-01-17",
+      "status": "seen"
+    },
     "b01768ead730b05a9e56bc3fabb88e2079752ebcb734fa15e6e2f5b9bd89e402": {
       "day": "2026-12-30",
       "status": "seen"
@@ -1713,6 +1722,10 @@
     "b7bab34af07474ba9d1c7d5b3bf34e938eefcdecf5731b684f53bb2d3df202bb": {
       "day": "2027-01-03",
       "status": "sent"
+    },
+    "bdb1e2ff3494c4bcec4f25b5a39c66a3158d9a659967950f5fb02e6c70974ea8": {
+      "day": "2027-01-17",
+      "status": "seen"
     },
     "c11b2925c9cbc2b498ac647349466f781d0d9c676b65b329e89efb3000e84d93": {
       "day": "2026-12-27",
@@ -1769,6 +1782,10 @@
     "da5c73b2a6cf40408e45909c1c76ed747e29481967c3e32fe059c22f90a281d5": {
       "day": "2027-01-13",
       "status": "sent"
+    },
+    "e0ea659cfdc7d26a0c789f8653888b6e450436c953fab98a59ba57d42866960d": {
+      "day": "2027-01-17",
+      "status": "seen"
     },
     "e9bc22e7f9164e4b631ee329a28aa165bd879e00690abd77c85e5e0e2f179ae9": {
       "day": "2027-01-02",
