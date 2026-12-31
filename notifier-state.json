@@ -2,10 +2,10 @@
   "alerted": false,
   "cursor": {
     "anchor": "2026-12-30",
-    "index": 1081
+    "index": 1087
   },
   "initialized": true,
-  "last_success": "2027-01-01T04:18:25+09:00",
+  "last_success": "2027-01-01T04:33:13+09:00",
   "scopes": {
     "1001:2026-12-30": true,
     "1001:2026-12-31": true,
